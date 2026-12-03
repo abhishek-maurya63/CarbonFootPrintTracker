@@ -72,6 +72,12 @@
       padding: 30px 10px;
       color: #888;
     }
+
+    table.seg { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 12px; }
+table.seg th, table.seg td { text-align: right; padding: 3px 6px; border-bottom: 1px solid #eee; }
+table.seg th:first-child, table.seg td:first-child { text-align: left; }
+table.seg th { color: #666; font-weight: 500; }
+.note { font-size: 11px; color: #777; margin-bottom: 10px; line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -96,14 +102,20 @@
         <option value="warm">Warm (repeat)</option>
       </select>
     </label>
+    <label style="display:flex; align-items:center; gap:4px; font-size:12px;">
+  Grid: <select id="scenario"></select>
+</label>
   </div>
 
   <!-- Stats boxes — filled by popup.js -->
   <div class="stats" id="stats"></div>
 
+  <div id="attribution"></div>
+
   <!-- Detailed breakdown -->
   <pre id="details">loading…</pre>
 
-  <script src="popup.js"></script>
+  <script src="vendor/co2.bundle.js"></script>
+<script src="popup.js"></script>
 </body>
 </html>

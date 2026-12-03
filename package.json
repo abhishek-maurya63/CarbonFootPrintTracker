@@ -1,0 +1,13 @@
+{
+  "dependencies": {
+    "@tgwf/co2": "^0.19.0",
+    "pptxgenjs": "^4.0.1"
+  },
+  "scripts": {
+    "build": "esbuild src/carbon-entry.js --bundle --format=iife --global-name=EmissyncCO2 --outfile=vendor/co2.bundle.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
