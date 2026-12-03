@@ -1,8 +1,18 @@
-node_modules
-package-lock.json
-template_images
-package-lock.json
+# Dependencies
+node_modules/
+
+# Build files
+build/
+dist/
+
+# Presentation files
+template_images/
+build_presentation.js
 presentation content.pdf
 PRESENTATION_README.txt
 presentation.pptx
 template.pdf
+
+# Git changes
+.DS_Store
+Thumbs.db
