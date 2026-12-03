@@ -57,7 +57,7 @@ chrome.webRequest.onCompleted.addListener(
         // 304 means the server confirmed the cache is valid —
         // only the small 304 header was transferred, not the full body
         is304: d.statusCode === 304,
-        contentLength: cl !== null ? parseInt(cl, 10) : null,
+        contentLength: cl !== null && Number.isFinite(parseInt(cl, 10)) ? parseInt(cl, 10) : null,
         encoding: getHeader(d.responseHeaders, "content-encoding"),
         initiator: d.initiator ?? null,
         failed: false,
@@ -93,8 +93,12 @@ chrome.webRequest.onErrorOccurred.addListener(
 // ── Listen for messages from the popup (e.g. "clear this tab's data")
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === "clearTab" && typeof msg.tabId === "number") {
-    const key = `tab_${msg.tabId}`;
-    chrome.storage.session.remove(key).then(() => sendResponse({ ok: true }));
+    // Go through the same queue as all other writes so a queued write
+    // cannot recreate the record just after it is cleared.
+    queue = queue
+      .then(() => chrome.storage.session.remove(`tab_${msg.tabId}`))
+      .then(() => sendResponse({ ok: true }))
+      .catch(console.error);
     // Return true to keep the message channel open for the async response
     return true;
   }

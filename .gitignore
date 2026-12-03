@@ -8,10 +8,7 @@ dist/
 # Presentation files
 template_images/
 build_presentation.js
-package-lock.json
 presentation content.pdf
 PRESENTATION_README.txt
 presentation.pptx
 template.pdf
-CHANGES.md
-README.md
