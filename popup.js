@@ -19,10 +19,12 @@ function rootDomain(host) {
 
 function summarise(data) {
   const reqs = Array.isArray(data?.requests) ? data.requests : [];
+  const redirects = reqs.filter(r => r.redirect);
   const failed = reqs.filter(r => r.failed);
-  const cached = reqs.filter(r => r.fromCache);
+  const cached = reqs.filter(r => r.fromCache && !r.redirect);
   const got304 = reqs.filter(r => r.is304 && !r.fromCache);
-  const network = reqs.filter(r => !r.fromCache && !r.is304 && !r.failed);
+  // Redirect hops are counted as requests but never as transferred bytes.
+  const network = reqs.filter(r => !r.redirect && !r.fromCache && !r.is304 && !r.failed);
   const sized = network.filter(r => Number.isFinite(r.contentLength) && r.contentLength >= 0);
   const bytes = sized.reduce((sum, r) => sum + r.contentLength, 0);
   const byType = {};
@@ -39,7 +41,19 @@ function summarise(data) {
     else thirdPartyBytes += r.contentLength;
   }
   const coverage = network.length ? sized.length / network.length : 1;
-  return { byDomain, firstPartyBytes, thirdPartyBytes, coverage, total: reqs.length, failed: failed.length, cached: cached.length, got304: got304.length,
+  // Census: every recorded row by type and by category, plus request STARTS
+  // (diag.started) vs recorded rows => requests that never reported completion.
+  const typeCounts = {}, categories = {}, frameTypes = {};
+  for (const r of reqs) {
+    typeCounts[r.type || "other"] = (typeCounts[r.type || "other"] || 0) + 1;
+    const c = r.category || (r.failed ? "failed" : r.fromCache ? "cache" : r.is304 ? "not_modified" : "network");
+    categories[c] = (categories[c] || 0) + 1;
+    if (r.frameType) frameTypes[r.frameType] = (frameTypes[r.frameType] || 0) + 1;
+  }
+  const started = Number.isFinite(data?.diag?.started) ? data.diag.started : null;
+  const unreported = started === null ? null : Math.max(0, started - reqs.length);
+  return { redirects: redirects.length, typeCounts, categories, frameTypes, started, unreported,
+    byDomain, firstPartyBytes, thirdPartyBytes, coverage, total: reqs.length, failed: failed.length, cached: cached.length, got304: got304.length,
     network: network.length, sized: sized.length, missing: network.length - sized.length, bytes, byType };
 }
 
@@ -84,7 +98,17 @@ async function getTabInfo() {
   return { tabId: tab.id, data: (await chrome.storage.session.get(key))[key] ?? null };
 }
 
-function buildExport(data, cacheState) {
+// Requests with no tab (service workers, prefetch...) logged by background.js.
+// Counted only if they started after this page load began.
+async function getNonTab(since) {
+  const items = ((await chrome.storage.session.get("nontab")).nontab?.items) || [];
+  const recent = items.filter(i => i.t >= since);
+  const byType = {};
+  for (const i of recent) byType[i.type || "other"] = (byType[i.type || "other"] || 0) + 1;
+  return { count: recent.length, byType, capped: items.length >= 500 };
+}
+
+function buildExport(data, cacheState, nonTab) {
   const s = summarise(data);
   const estimates = {};
   for (const [key, scenario] of Object.entries(EmissyncCO2.SCENARIOS)) {
@@ -106,6 +130,17 @@ function buildExport(data, cacheState) {
     lowerBound: true,
     model: EmissyncCO2.MODEL_INFO,
     estimates,
+    diagnostics: {
+      requestStarts: s.started,
+      recordedRows: s.total,
+      startedButNotReported: s.unreported,
+      byCategory: s.categories,
+      byResourceType: s.typeCounts,
+      byFrameType: s.frameTypes,
+      redirectHops: s.redirects,
+      nonTabRequests: nonTab ?? null,
+      notObservableByWebRequest: ["data: URLs", "blob: URLs", "in-memory cache hits", "response headers/TLS bytes"],
+    },
     attribution: {
       byType: s.byType, byDomain: s.byDomain,
       firstPartyBytes: s.firstPartyBytes, thirdPartyBytes: s.thirdPartyBytes,
@@ -115,6 +150,7 @@ function buildExport(data, cacheState) {
       url: r.url, type: r.type, method: r.method ?? null, status: r.status ?? null,
       fromCache: !!r.fromCache, is304: !!r.is304, bytes: r.contentLength ?? null,
       encoding: r.encoding ?? null, initiator: r.initiator ?? null,
+      category: r.category ?? null, redirectUrl: r.redirectUrl ?? null, frameType: r.frameType ?? null, requestId: r.requestId ?? null,
       failed: !!r.failed, error: r.error ?? null, t: r.t ?? null,
     })),
   };
@@ -133,7 +169,7 @@ async function render() {
   const s = summarise(data);
   const estimate = EmissyncCO2.estimate(s.bytes, scenarioEl.value);
   statsEl.innerHTML =
-    statBox("Requests", s.total, `${s.network} net · ${s.cached} cache · ${s.failed} fail`) +
+    statBox("Requests", s.total, `${s.network} net · ${s.cached} cache · ${s.failed} fail · ${s.redirects} redirect`) +
     statBox("Transferred (lower bound)", fmtBytes(s.bytes), `${s.missing} unknown size`) +
     statBox("Estimated CO2e", fmtG(estimate.total), `operational ${fmtG(estimate.operational)} · embodied ${fmtG(estimate.embodied)}`, true) +
     statBox("Page", "", escapeHTML(truncateUrl(data.url, 60)), true);
@@ -155,12 +191,22 @@ async function render() {
   </table><div class="note">Third-party share of known bytes: ${thirdPct}% (heuristic domain match).
     Coverage: ${(s.coverage * 100).toFixed(0)}% of network requests have a known size.</div>`;
 
+  const nonTab = await getNonTab(data.startedAt);
+  const countLines = Object.entries(s.typeCounts).sort((a, b) => b[1] - a[1])
+    .map(([type, n]) => `  ${type.padEnd(14)} ${String(n).padStart(6)}`).join("\n");
+  const census = `Request census (what webRequest saw)\n` +
+    `  starts seen:        ${s.started ?? "n/a"}\n  rows recorded:      ${s.total}\n` +
+    `  started, no result: ${s.unreported ?? "n/a"}  (in flight/aborted)\n` +
+    `  redirect hops:      ${s.redirects}\n` +
+    `  no-tab requests:    ${nonTab.count}${nonTab.capped ? "+" : ""}  (service worker/prefetch)\n` +
+    `  Not observable: data:/blob: URLs, memory-cache hits\n\nBy resource type (requests):\n${countLines || "  (none)"}\n\n`;
+
   const typeLines = Object.entries(s.byType).sort((a, b) => b[1] - a[1])
     .map(([type, bytes]) => `  ${type.padEnd(14)} ${fmtBytes(bytes).padStart(10)}`).join("\n");
   detailsEl.textContent = `Started: ${new Date(data.startedAt).toLocaleTimeString()}\n` +
     `Total requests:      ${s.total}\n  From cache:        ${s.cached}\n  304 Not Modified:  ${s.got304}\n` +
     `  Failed:            ${s.failed}\n  Over network:      ${s.network}\n    size known:      ${s.sized}\n` +
-    `    size MISSING:    ${s.missing}\nBytes transferred:   ${fmtBytes(s.bytes)}\n\nBy resource type:\n${typeLines || "  (none)"}`;
+    `    size MISSING:    ${s.missing}\nBytes transferred:   ${fmtBytes(s.bytes)}\n\n${census}By resource type (bytes):\n${typeLines || "  (none)"}`;
 }
 
 async function initialize() {
@@ -178,7 +224,8 @@ document.getElementById("refresh").onclick = render;
 document.getElementById("export").onclick = async () => {
   const { data } = await getTabInfo();
   if (!data) return;
-  const exportObj = buildExport(data, document.getElementById("cacheState").value);
+  const nonTab = await getNonTab(data.startedAt);
+  const exportObj = buildExport(data, document.getElementById("cacheState").value, nonTab);
   let host = "page";
   try { host = new URL(data.url).hostname.replace(/\./g, "_"); } catch {}
   const ts = new Date(data.startedAt).toISOString().slice(0, 19).replace(/[:T]/g, "-");
