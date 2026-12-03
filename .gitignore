@@ -8,11 +8,10 @@ dist/
 # Presentation files
 template_images/
 build_presentation.js
+package-lock.json
 presentation content.pdf
 PRESENTATION_README.txt
 presentation.pptx
 template.pdf
-
-# Git changes
-.DS_Store
-Thumbs.db
+CHANGES.md
+README.md
